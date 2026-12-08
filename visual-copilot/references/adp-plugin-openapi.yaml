@@ -1,0 +1,200 @@
+openapi: 3.0.3
+info:
+  title: AI Visual Co-Pilot ADP Tools
+  version: 1.2.0
+  description: >-
+    JSON adapter for authenticated generation, selected editing, engine discovery,
+    and immutable version history. Replace the server URL before registration.
+servers:
+  - url: https://visual-copilot.example.com
+security:
+  - ToolToken: []
+paths:
+  /api/v1/adp/generate:
+    post:
+      operationId: visual_generate
+      summary: Generate an initial image and create a version session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateRequest'
+      responses:
+        '200':
+          description: A real generated image session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/ProviderError'
+  /api/v1/adp/edit:
+    post:
+      operationId: visual_edit
+      summary: Apply one instruction to a selected area and append a version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditRequest'
+      responses:
+        '200':
+          description: New immutable version and execution disclosure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Requested engine is unavailable
+  /api/v1/adp/history/{session_id}:
+    get:
+      operationId: visual_history
+      summary: List immutable versions for one session
+      parameters:
+        - in: path
+          name: session_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Version history
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session_id, history]
+                properties:
+                  session_id:
+                    type: string
+                  history:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Version'
+  /api/v1/adp/engines:
+    get:
+      operationId: visual_engines
+      summary: Discover currently available local and cloud edit engines
+      responses:
+        '200':
+          description: Runtime engine availability
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+components:
+  securitySchemes:
+    ToolToken:
+      type: apiKey
+      in: header
+      name: X-Visual-Copilot-Token
+  responses:
+    Unauthorized:
+      description: Missing or invalid hidden tool credential
+    ProviderError:
+      description: Image provider failed and no successful version was created
+  schemas:
+    BoundingBox:
+      type: object
+      required: [ymin, xmin, ymax, xmax]
+      properties:
+        ymin: {type: number, minimum: 0, maximum: 1000}
+        xmin: {type: number, minimum: 0, maximum: 1000}
+        ymax: {type: number, minimum: 0, maximum: 1000}
+        xmax: {type: number, minimum: 0, maximum: 1000}
+    GenerateRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          maxLength: 4000
+        size:
+          type: string
+          default: 1024*1024
+          pattern: '^\d{3,4}[*x]\d{3,4}$'
+        model:
+          type: string
+          default: wan2.7-image
+        allow_fallback:
+          type: boolean
+          default: false
+    EditRequest:
+      type: object
+      required: [session_id, parent_version_id, user_instruction]
+      properties:
+        session_id:
+          type: string
+        parent_version_id:
+          type: string
+        user_instruction:
+          type: string
+          maxLength: 4000
+        roi_bbox:
+          $ref: '#/components/schemas/BoundingBox'
+        mask_url:
+          type: string
+          format: uri
+          description: >-
+            Optional HTTPS PNG mask accessible to the backend. The Agent must not
+            construct Base64. The image owner must have authorized cloud editing.
+        engine:
+          type: string
+          default: auto
+          description: Select only an id reported available by visual_engines.
+    Version:
+      type: object
+      required: [version_id, image_url, action_type, created_at]
+      properties:
+        version_id: {type: string}
+        parent_version_id: {type: string, nullable: true}
+        image_url: {type: string, format: uri}
+        thumbnail_url: {type: string, format: uri}
+        prompt: {type: string}
+        action_type: {type: string}
+        created_at: {type: string}
+        metadata: {type: object, additionalProperties: true}
+    SessionResponse:
+      type: object
+      required: [session_id, current_version, history, generation]
+      properties:
+        session_id: {type: string}
+        current_version:
+          $ref: '#/components/schemas/Version'
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/Version'
+        generation:
+          type: object
+          additionalProperties: true
+    EditResponse:
+      type: object
+      required: [version, intent, execution, diff_slider_url]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        intent:
+          type: object
+          additionalProperties: true
+        execution:
+          type: object
+          required: [engine, requested_engine, is_fallback, mask_source, warnings]
+          properties:
+            engine: {type: string}
+            requested_engine: {type: string}
+            is_fallback: {type: boolean}
+            mask_source: {type: string}
+            warnings:
+              type: array
+              items: {type: string}
+        diff_slider_url:
+          type: string
+          format: uri
